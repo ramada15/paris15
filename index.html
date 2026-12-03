@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>رمادة</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0e1621;--panel:#152233;--line:#243449;--ink:#e6edf3;--mute:#8a9bb0;--up:#2bc48a;--dn:#f0616d;--zone:#e0a93b}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 15px/1.5 "IBM Plex Sans Arabic",Tahoma,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:22px;font-weight:700}
+#st{color:var(--mute);font-size:13px}
+main{display:grid;grid-template-columns:260px 1fr;gap:16px;padding:16px 20px}
+@media(max-width:800px){main{grid-template-columns:1fr}}
+.box{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px}
+.add{display:flex;gap:6px;margin-bottom:10px}
+input,button{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+input{width:100%;min-width:0;direction:ltr;text-align:left}
+button{cursor:pointer}button:hover{border-color:var(--mute)}
+:focus-visible{outline:2px solid var(--zone);outline-offset:2px}
+.row{display:flex;justify-content:space-between;align-items:center;padding:8px;border-radius:6px;cursor:pointer;gap:8px}
+.row:hover,.row.on{background:var(--bg)}
+.row b{direction:ltr}
+.px{direction:ltr;text-align:left;font-variant-numeric:tabular-nums}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.x{border:0;background:none;color:var(--mute);padding:0 4px}
+.bar{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:8px;color:var(--mute);font-size:13px}
+.bar input{width:70px;text-align:center}
+#c{width:100%;height:420px;display:block}
+h2{font-size:15px;margin:16px 0 6px}
+#al div{padding:6px 0;border-top:1px solid var(--line)}
+#al small{color:var(--mute)}
+</style>
+</head>
+<body>
+<header>
+  <h1>رمادة</h1>
+  <span id="st">جارٍ التحميل…</span>
+</header>
+<main>
+  <section class="box">
+    <div class="add"><input id="ns" placeholder="رمز السهم، مثل AAPL" maxlength="6"><button id="ad">أضف</button></div>
+    <div id="wl"></div>
+  </section>
+  <section class="box">
+    <div class="bar">
+      <b id="tt" style="color:var(--ink);font-size:17px;direction:ltr"></b>
+      <label>عرض المنطقة % <input id="zw" type="number" step="0.05" min="0.01"></label>
+      <button id="nt">تفعيل التنبيهات</button>
+    </div>
+    <canvas id="c"></canvas>
+    <h2>التنبيهات</h2>
+    <div id="al"></div>
+  </section>
+</main>
+<script>
+const $=s=>document.querySelector(s);
+let W=JSON.parse(localStorage.wl||'["AAPL","TSLA","NVDA"]'),cur=W[0],data={},seen=new Set(),first=true,zw=+localStorage.zw||0.15;
+const tm=t=>new Date(t).toLocaleTimeString('en-US',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit',hour12:false});
+
+function session(){
+  const p=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'numeric',minute:'numeric',hour12:false,weekday:'short'}).formatToParts(new Date());
+  const g=k=>p.find(x=>x.type===k).value,m=(+g('hour')%24)*60+ +g('minute'),wd=g('weekday');
+  if(wd==='Sat'||wd==='Sun')return'السوق مغلق';
+  return m>=240&&m<570?'ما قبل الافتتاح':m>=570&&m<960?'الجلسة الرسمية':m>=960&&m<1200?'ما بعد الإغلاق':'السوق مغلق';
+}
+function pivots(d){
+  const today=new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'});
+  const a=d.filter(b=>b.t.slice(0,10)<today),b=a[a.length-1];if(!b)return[];
+  const H=b.h,L=b.l,C=b.c,P=(H+L+C)/3;
+  return[['R3',H+2*(P-L)],['R2',P+H-L],['R1',2*P-L],['PP',P],['S1',2*P-H],['S2',P-(H-L)],['S3',L-2*(H-P)]];
+}
+function alerts(bars,lv){
+  const o=[],w=zw/100;
+  for(let i=Math.max(1,bars.length-40);i<bars.length;i++)for(const[n,v]of lv){
+    const lo=v*(1-w),hi=v*(1+w),a=bars[i],p=bars[i-1];
+    if(a.l>hi&&!(p.l>hi))o.push({i,n,up:1});
+    if(a.h<lo&&!(p.h<lo))o.push({i,n,up:0});
+  }
+  return o.sort((a,b)=>b.i-a.i);
+}
+function beep(){try{const c=new AudioContext(),o=c.createOscillator();o.connect(c.destination);o.frequency.value=880;o.start();o.stop(c.currentTime+.25)}catch(e){}}
+
+async function load(){
+  try{
+    const r=await fetch('/.netlify/functions/market?symbols='+W.join(','));
+    const j=await r.json();
+    if(j._error){$('#st').textContent=j._error;return}
+    data=j;
+    for(const s of W){const d=data[s];if(!d||d.error)continue;
+      for(const a of alerts(d.bars,pivots(d.daily))){
+        const k=s+d.bars[a.i].t+a.n+a.up;
+        if(!seen.has(k)){seen.add(k);
+          if(!first&&a.i>=d.bars.length-2){beep();
+            if(window.Notification&&Notification.permission==='granted')
+              new Notification('رمادة: '+s,{body:(a.up?'شمعة فوق منطقة ':'شمعة تحت منطقة ')+a.n})}}}}
+    first=false;
+    $('#st').textContent=session()+' · آخر تحديث '+new Date().toLocaleTimeString('ar');
+  }catch(e){$('#st').textContent='تعذر جلب البيانات: '+e.message}
+  render();
+}
+
+function render(){
+  $('#wl').innerHTML=W.map(s=>{
+    const d=data[s]||{},dl=d.daily||[],today=new Date().toLocaleDateString('en-CA',{timeZone:'America/New_York'});
+    const pc=(dl.filter(b=>b.t.slice(0,10)<today).pop()||{}).c;
+    const ch=d.price&&pc?(d.price/pc-1)*100:null;
+    return `<div class="row ${s===cur?'on':''}" data-s="${s}"><b>${s}</b>
+      <span class="px">${d.error?'خطأ':d.price?d.price.toFixed(2):'…'}
+      ${ch===null?'':`<span class="${ch>=0?'up':'dn'}"> ${ch>=0?'+':''}${ch.toFixed(2)}%</span>`}</span>
+      <button class="x" data-r="${s}" aria-label="حذف ${s}">✕</button></div>`}).join('');
+  $('#tt').textContent=cur||'';
+  const d=data[cur];
+  $('#al').innerHTML=d&&!d.error?(alerts(d.bars,pivots(d.daily)).map(a=>
+    `<div><b class="${a.up?'up':'dn'}">${a.up?'شمعة كاملة فوق':'شمعة كاملة تحت'} ${a.n}</b> <small>${tm(d.bars[a.i].t)} (نيويورك)</small></div>`).join('')||'<small>لا توجد تنبيهات في آخر 40 شمعة.</small>'):'';
+  draw();
+}
+
+function draw(){
+  const d=data[cur],c=$('#c'),x=c.getContext('2d'),r=devicePixelRatio||1,w=c.clientWidth,h=c.clientHeight;
+  c.width=w*r;c.height=h*r;x.setTransform(r,0,0,r,0,0);x.font='12px sans-serif';
+  if(!d||d.error||!d.bars.length){x.fillStyle='#8a9bb0';x.fillText(d&&d.error?d.error:'لا توجد بيانات',16,28);return}
+  const n=Math.min(90,d.bars.length),off=d.bars.length-n,bs=d.bars.slice(-n),lv=pivots(d.daily),w2=zw/100;
+  let mn=Math.min(...bs.map(b=>b.l)),mx=Math.max(...bs.map(b=>b.h));const pd=(mx-mn)*.1||1;mn-=pd;mx+=pd;
+  const L=6,R=54,T=8,Bm=22,pw=w-L-R,ph=h-T-Bm,y=v=>T+(mx-v)/(mx-mn)*ph,cw=pw/n;
+  x.strokeStyle='#243449';x.fillStyle='#8a9bb0';x.textAlign='left';
+  for(let i=0;i<=4;i++){const v=mn+(mx-mn)*i/4;x.beginPath();x.moveTo(L,y(v));x.lineTo(w-R,y(v));x.stroke();x.fillText(v.toFixed(2),w-R+4,y(v)+4)}
+  for(const[nm,v]of lv){if(v<mn||v>mx)continue;
+    x.fillStyle=nm==='PP'?'rgba(224,169,59,.30)':'rgba(224,169,59,.14)';
+    x.fillRect(L,y(v*(1+w2)),pw,Math.max(2,y(v*(1-w2))-y(v*(1+w2))));
+    x.fillStyle='#e0a93b';x.fillText(nm,L+4,y(v*(1+w2))-3)}
+  bs.forEach((b,i)=>{const cx=L+i*cw+cw/2,up=b.c>=b.o;x.strokeStyle=x.fillStyle=up?'#2bc48a':'#f0616d';
+    x.beginPath();x.moveTo(cx,y(b.h));x.lineTo(cx,y(b.l));x.stroke();
+    x.fillRect(cx-cw*.35,y(Math.max(b.o,b.c)),cw*.7,Math.max(1,Math.abs(y(b.o)-y(b.c))));
+    if(i%15===0){x.fillStyle='#8a9bb0';x.textAlign='center';x.fillText(tm(b.t),cx,h-6)}});
+  for(const a of alerts(d.bars,lv)){const i=a.i-off;if(i<0)continue;const b=bs[i],cx=L+i*cw+cw/2,yy=a.up?y(b.l)+10:y(b.h)-10;
+    x.fillStyle=a.up?'#2bc48a':'#f0616d';x.beginPath();
+    if(a.up){x.moveTo(cx,yy-5);x.lineTo(cx-5,yy+4);x.lineTo(cx+5,yy+4)}else{x.moveTo(cx,yy+5);x.lineTo(cx-5,yy-4);x.lineTo(cx+5,yy-4)}
+    x.fill()}
+  if(d.price){x.setLineDash([4,4]);x.strokeStyle='#e6edf3';x.beginPath();x.moveTo(L,y(d.price));x.lineTo(w-R,y(d.price));x.stroke();x.setLineDash([]);
+    x.fillStyle='#e6edf3';x.textAlign='left';x.fillText(d.price.toFixed(2),w-R+4,y(d.price)+4)}
+}
+
+function save(){localStorage.wl=JSON.stringify(W)}
+$('#wl').onclick=e=>{
+  const rm=e.target.dataset.r;
+  if(rm){W=W.filter(s=>s!==rm);if(cur===rm)cur=W[0];save();render();return}
+  const row=e.target.closest('.row');if(row){cur=row.dataset.s;render()}
+};
+function add(){const s=$('#ns').value.trim().toUpperCase();$('#ns').value='';
+  if(!/^[A-Z.]{1,6}$/.test(s)||W.includes(s))return;W.push(s);cur=s;save();load()}
+$('#ad').onclick=add;$('#ns').onkeydown=e=>{if(e.key==='Enter')add()};
+$('#zw').value=zw;$('#zw').onchange=e=>{zw=Math.max(.01,+e.target.value||.15);localStorage.zw=zw;render()};
+$('#nt').onclick=()=>{window.Notification?Notification.requestPermission():0;beep()};
+addEventListener('resize',draw);
+load();setInterval(load,30000);
+</script>
+</body>
+</html>
